@@ -9,9 +9,9 @@ function VideoCall() {
   const { roomId } = useParams();
   const navigate = useNavigate();
 
-  const localVideo = useRef();
+  const localVideo = useRef(null);
   const peersRef = useRef({});
-  const streamRef = useRef();
+  const streamRef = useRef(null);
 
   const [peers, setPeers] = useState([]);
   const [messages, setMessages] = useState([]);
@@ -21,80 +21,99 @@ function VideoCall() {
   const [cameraOff, setCameraOff] = useState(false);
 
   useEffect(() => {
+    let stream;
 
     const start = async () => {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: true
-      });
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: true
+        });
 
-      streamRef.current = stream;
-      localVideo.current.srcObject = stream;
+        streamRef.current = stream;
 
-      socket.emit('join-room', roomId);
+        if (localVideo.current) {
+          localVideo.current.srcObject = stream;
+        }
 
-      // 🔥 EXISTING USERS
-      socket.on('all-users', (users) => {
-        const peersArr = [];
+        socket.emit('join-room', roomId);
 
-        users.forEach(userId => {
-          const peer = createPeer(userId, stream);
+        // 🔥 EXISTING USERS
+        socket.on('all-users', (users) => {
+          const peersArr = [];
+
+          users.forEach(userId => {
+            const peer = createPeer(userId, stream);
+            peersRef.current[userId] = peer;
+            peersArr.push({ peer, id: userId });
+          });
+
+          setPeers(peersArr);
+        });
+
+        // 🔥 NEW USER JOIN
+        socket.on('user-joined', (userId) => {
+          const peer = addPeer(userId, stream);
           peersRef.current[userId] = peer;
-          peersArr.push({ peer, id: userId });
+
+          setPeers(prev => [...prev, { peer, id: userId }]);
         });
 
-        setPeers(peersArr);
-      });
+        // 🔥 OFFER RECEIVE
+        socket.on('offer', async (data) => {
+          const peer = addPeer(data.from, stream);
 
-      // 🔥 NEW USER JOIN
-      socket.on('user-joined', (userId) => {
-        const peer = addPeer(userId, stream);
-        peersRef.current[userId] = peer;
+          await peer.setRemoteDescription(data.offer);
 
-        setPeers(prev => [...prev, { peer, id: userId }]);
-      });
+          const answer = await peer.createAnswer();
+          await peer.setLocalDescription(answer);
 
-      // 🔥 OFFER RECEIVE
-      socket.on('offer', async (data) => {
-        const peer = addPeer(data.from, stream, false);
+          socket.emit('answer', {
+            to: data.from,
+            answer
+          });
 
-        await peer.setRemoteDescription(data.offer);
-
-        const answer = await peer.createAnswer();
-        await peer.setLocalDescription(answer);
-
-        socket.emit('answer', {
-          to: data.from,
-          answer
+          peersRef.current[data.from] = peer;
         });
 
-        peersRef.current[data.from] = peer;
-      });
+        // 🔥 ANSWER
+        socket.on('answer', async (data) => {
+          if (peersRef.current[data.from]) {
+            await peersRef.current[data.from]
+              .setRemoteDescription(data.answer);
+          }
+        });
 
-      // 🔥 ANSWER
-      socket.on('answer', async (data) => {
-        await peersRef.current[data.from]
-          .setRemoteDescription(data.answer);
-      });
+        // 🔥 ICE
+        socket.on('ice-candidate', (data) => {
+          if (peersRef.current[data.from]) {
+            peersRef.current[data.from]
+              .addIceCandidate(data.candidate);
+          }
+        });
 
-      // 🔥 ICE
-      socket.on('ice-candidate', (data) => {
-        peersRef.current[data.from]
-          ?.addIceCandidate(data.candidate);
-      });
+        // 💬 CHAT
+        socket.on('receive-message', (data) => {
+          setMessages(prev => [...prev, data]);
+        });
 
-      // 💬 CHAT
-      socket.on('receive-message', (data) => {
-        setMessages(prev => [...prev, data]);
-      });
+      } catch (err) {
+        console.error(err);
+      }
     };
 
     start();
 
     return () => {
       socket.disconnect();
-      Object.values(peersRef.current).forEach(peer => peer.close());
-      streamRef.current?.getTracks().forEach(t => t.stop());
+
+      Object.values(peersRef.current).forEach(peer => {
+        if (peer) peer.close();
+      });
+
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(t => t.stop());
+      }
     };
 
   }, [roomId]);
@@ -160,49 +179,64 @@ function VideoCall() {
 
   // 🔇 MUTE
   const toggleMute = () => {
-    streamRef.current.getAudioTracks().forEach(track => {
-      track.enabled = !track.enabled;
-    });
-    setIsMuted(!isMuted);
+    if (streamRef.current) {
+      streamRef.current.getAudioTracks().forEach(track => {
+        track.enabled = !track.enabled;
+      });
+      setIsMuted(!isMuted);
+    }
   };
 
   // 📷 CAMERA
   const toggleCamera = () => {
-    streamRef.current.getVideoTracks().forEach(track => {
-      track.enabled = !track.enabled;
-    });
-    setCameraOff(!cameraOff);
+    if (streamRef.current) {
+      streamRef.current.getVideoTracks().forEach(track => {
+        track.enabled = !track.enabled;
+      });
+      setCameraOff(!cameraOff);
+    }
   };
 
-  // 📺 SCREEN SHARE (ALL USERS)
+  // 📺 SCREEN SHARE
   const shareScreen = async () => {
-    const screenStream = await navigator.mediaDevices.getDisplayMedia({
-      video: true
-    });
+    try {
+      const screenStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true
+      });
 
-    const screenTrack = screenStream.getTracks()[0];
-
-    Object.values(peersRef.current).forEach(peer => {
-      const sender = peer.getSenders().find(s => s.track.kind === 'video');
-      sender.replaceTrack(screenTrack);
-    });
-
-    localVideo.current.srcObject = screenStream;
-
-    screenTrack.onended = () => {
-      const videoTrack = streamRef.current.getVideoTracks()[0];
+      const screenTrack = screenStream.getTracks()[0];
 
       Object.values(peersRef.current).forEach(peer => {
         const sender = peer.getSenders().find(s => s.track.kind === 'video');
-        sender.replaceTrack(videoTrack);
+        if (sender) sender.replaceTrack(screenTrack);
       });
 
-      localVideo.current.srcObject = streamRef.current;
-    };
+      if (localVideo.current) {
+        localVideo.current.srcObject = screenStream;
+      }
+
+      screenTrack.onended = () => {
+        const videoTrack = streamRef.current.getVideoTracks()[0];
+
+        Object.values(peersRef.current).forEach(peer => {
+          const sender = peer.getSenders().find(s => s.track.kind === 'video');
+          if (sender) sender.replaceTrack(videoTrack);
+        });
+
+        if (localVideo.current) {
+          localVideo.current.srcObject = streamRef.current;
+        }
+      };
+
+    } catch (err) {
+      console.error(err);
+    }
   };
 
   // 💬 SEND MESSAGE
   const sendMessage = () => {
+    if (!msg.trim()) return;
+
     const data = {
       roomId,
       message: msg,
@@ -217,7 +251,11 @@ function VideoCall() {
   // 🔴 END CALL
   const endCall = () => {
     Object.values(peersRef.current).forEach(p => p.close());
-    streamRef.current.getTracks().forEach(t => t.stop());
+
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(t => t.stop());
+    }
+
     socket.disconnect();
     navigate('/dashboard');
   };
@@ -227,23 +265,14 @@ function VideoCall() {
 
       <h2>Room: {roomId} 🎥</h2>
 
-      {/* 🔥 GRID VIDEO */}
       <div className="video-grid">
-
         <video ref={localVideo} autoPlay muted className="video" />
 
         {peers.map(p => (
-          <video
-            key={p.id}
-            id={p.id}
-            autoPlay
-            className="video"
-          />
+          <video key={p.id} id={p.id} autoPlay className="video" />
         ))}
-
       </div>
 
-      {/* 🎮 CONTROLS */}
       <div className="controls">
         <button onClick={toggleMute}>
           {isMuted ? 'Unmute' : 'Mute'}
@@ -262,7 +291,6 @@ function VideoCall() {
         </button>
       </div>
 
-      {/* 💬 CHAT */}
       <div className="chat-box">
         <div className="messages">
           {messages.map((m, i) => (
