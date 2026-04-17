@@ -3,8 +3,6 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import '../styles/Videocall.css';
 
-const socket = io('http://localhost:5000');
-
 function VideoCall() {
   const { roomId } = useParams();
   const navigate = useNavigate();
@@ -12,6 +10,7 @@ function VideoCall() {
   const localVideo = useRef(null);
   const peersRef = useRef({});
   const streamRef = useRef(null);
+  const socketRef = useRef(null); // ✅ FIX
 
   const [peers, setPeers] = useState([]);
   const [messages, setMessages] = useState([]);
@@ -22,6 +21,10 @@ function VideoCall() {
 
   useEffect(() => {
     let stream;
+    const peers = peersRef.current;
+
+    // ✅ socket inside useEffect (important)
+    socketRef.current = io('http://localhost:5000');
 
     const start = async () => {
       try {
@@ -36,31 +39,28 @@ function VideoCall() {
           localVideo.current.srcObject = stream;
         }
 
-        socket.emit('join-room', roomId);
+        socketRef.current.emit('join-room', roomId);
 
-        // 🔥 EXISTING USERS
-        socket.on('all-users', (users) => {
+        socketRef.current.on('all-users', (users) => {
           const peersArr = [];
 
           users.forEach(userId => {
             const peer = createPeer(userId, stream);
-            peersRef.current[userId] = peer;
+            peers[userId] = peer;
             peersArr.push({ peer, id: userId });
           });
 
           setPeers(peersArr);
         });
 
-        // 🔥 NEW USER JOIN
-        socket.on('user-joined', (userId) => {
+        socketRef.current.on('user-joined', (userId) => {
           const peer = addPeer(userId, stream);
-          peersRef.current[userId] = peer;
+          peers[userId] = peer;
 
           setPeers(prev => [...prev, { peer, id: userId }]);
         });
 
-        // 🔥 OFFER RECEIVE
-        socket.on('offer', async (data) => {
+        socketRef.current.on('offer', async (data) => {
           const peer = addPeer(data.from, stream);
 
           await peer.setRemoteDescription(data.offer);
@@ -68,32 +68,29 @@ function VideoCall() {
           const answer = await peer.createAnswer();
           await peer.setLocalDescription(answer);
 
-          socket.emit('answer', {
+          socketRef.current.emit('answer', {
             to: data.from,
             answer
           });
 
-          peersRef.current[data.from] = peer;
+          peers[data.from] = peer;
         });
 
-        // 🔥 ANSWER
-        socket.on('answer', async (data) => {
-          if (peersRef.current[data.from]) {
-            await peersRef.current[data.from]
+        socketRef.current.on('answer', async (data) => {
+          if (peers[data.from]) {
+            await peers[data.from]
               .setRemoteDescription(data.answer);
           }
         });
 
-        // 🔥 ICE
-        socket.on('ice-candidate', (data) => {
-          if (peersRef.current[data.from]) {
-            peersRef.current[data.from]
+        socketRef.current.on('ice-candidate', (data) => {
+          if (peers[data.from]) {
+            peers[data.from]
               .addIceCandidate(data.candidate);
           }
         });
 
-        // 💬 CHAT
-        socket.on('receive-message', (data) => {
+        socketRef.current.on('receive-message', (data) => {
           setMessages(prev => [...prev, data]);
         });
 
@@ -105,9 +102,12 @@ function VideoCall() {
     start();
 
     return () => {
-      socket.disconnect();
+      // ✅ CLEANUP FIX
+      if (socketRef.current) {
+        socketRef.current.disconnect();
+      }
 
-      Object.values(peersRef.current).forEach(peer => {
+      Object.values(peers).forEach(peer => {
         if (peer) peer.close();
       });
 
@@ -128,7 +128,7 @@ function VideoCall() {
 
     peer.onicecandidate = (event) => {
       if (event.candidate) {
-        socket.emit('ice-candidate', {
+        socketRef.current.emit('ice-candidate', {
           to: userId,
           candidate: event.candidate
         });
@@ -143,7 +143,7 @@ function VideoCall() {
     peer.createOffer().then(offer => {
       peer.setLocalDescription(offer);
 
-      socket.emit('offer', {
+      socketRef.current.emit('offer', {
         to: userId,
         offer
       });
@@ -162,7 +162,7 @@ function VideoCall() {
 
     peer.onicecandidate = (event) => {
       if (event.candidate) {
-        socket.emit('ice-candidate', {
+        socketRef.current.emit('ice-candidate', {
           to: userId,
           candidate: event.candidate
         });
@@ -179,22 +179,18 @@ function VideoCall() {
 
   // 🔇 MUTE
   const toggleMute = () => {
-    if (streamRef.current) {
-      streamRef.current.getAudioTracks().forEach(track => {
-        track.enabled = !track.enabled;
-      });
-      setIsMuted(!isMuted);
-    }
+    streamRef.current?.getAudioTracks().forEach(track => {
+      track.enabled = !track.enabled;
+    });
+    setIsMuted(!isMuted);
   };
 
   // 📷 CAMERA
   const toggleCamera = () => {
-    if (streamRef.current) {
-      streamRef.current.getVideoTracks().forEach(track => {
-        track.enabled = !track.enabled;
-      });
-      setCameraOff(!cameraOff);
-    }
+    streamRef.current?.getVideoTracks().forEach(track => {
+      track.enabled = !track.enabled;
+    });
+    setCameraOff(!cameraOff);
   };
 
   // 📺 SCREEN SHARE
@@ -211,9 +207,7 @@ function VideoCall() {
         if (sender) sender.replaceTrack(screenTrack);
       });
 
-      if (localVideo.current) {
-        localVideo.current.srcObject = screenStream;
-      }
+      localVideo.current.srcObject = screenStream;
 
       screenTrack.onended = () => {
         const videoTrack = streamRef.current.getVideoTracks()[0];
@@ -223,9 +217,7 @@ function VideoCall() {
           if (sender) sender.replaceTrack(videoTrack);
         });
 
-        if (localVideo.current) {
-          localVideo.current.srcObject = streamRef.current;
-        }
+        localVideo.current.srcObject = streamRef.current;
       };
 
     } catch (err) {
@@ -243,7 +235,7 @@ function VideoCall() {
       sender: 'You'
     };
 
-    socket.emit('send-message', data);
+    socketRef.current.emit('send-message', data);
     setMessages(prev => [...prev, data]);
     setMsg('');
   };
@@ -252,11 +244,9 @@ function VideoCall() {
   const endCall = () => {
     Object.values(peersRef.current).forEach(p => p.close());
 
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(t => t.stop());
-    }
+    streamRef.current?.getTracks().forEach(t => t.stop());
 
-    socket.disconnect();
+    socketRef.current.disconnect();
     navigate('/dashboard');
   };
 
