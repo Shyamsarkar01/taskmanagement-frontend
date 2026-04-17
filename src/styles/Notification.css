@@ -1,0 +1,29 @@
+.notif-dropdown {
+  position: absolute;
+  right: 20px;
+  top: 70px;
+  width: 250px;
+  background: white;
+  border-radius: 10px;
+  padding: 10px;
+  box-shadow: 0 10px 20px rgba(0,0,0,0.1);
+  z-index: 100;
+}
+
+.notif-item {
+  padding: 8px;
+  border-bottom: 1px solid #eee;
+  font-size: 14px;
+}
+
+.notif-item:hover {
+  background: #f3f4f6;
+}
+
+/* MOBILE */
+@media (max-width: 600px) {
+  .notif-dropdown {
+    width: 90%;
+    right: 5%;
+  }
+}

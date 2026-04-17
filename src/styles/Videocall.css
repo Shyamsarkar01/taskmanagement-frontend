@@ -1,0 +1,85 @@
+.video-container {
+  height: 100vh;
+  background: linear-gradient(135deg, #141e30, #243b55);
+  color: white;
+  text-align: center;
+  padding: 20px;
+}
+
+.video-wrapper {
+  display: flex;
+  justify-content: center;
+  gap: 20px;
+  margin-top: 20px;
+}
+
+.video-card {
+  background: rgba(255,255,255,0.1);
+  padding: 10px;
+  border-radius: 12px;
+  backdrop-filter: blur(10px);
+}
+
+.video-card video {
+  width: 350px;
+  height: 250px;
+  border-radius: 10px;
+  object-fit: cover;
+}
+.controls {
+  margin-top: 20px;
+  display: flex;
+  justify-content: center;
+  gap: 15px;
+}
+
+.controls button {
+  padding: 10px 20px;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  background: #4CAF50;
+  color: white;
+  font-weight: bold;
+}
+
+.controls button:hover {
+  opacity: 0.8;
+}
+
+.end-call {
+  background: red !important;
+}
+.chat-box {
+  margin-top: 20px;
+  width: 400px;
+  background: white;
+  color: black;
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.messages {
+  height: 150px;
+  overflow-y: auto;
+}
+
+.chat-input {
+  display: flex;
+  gap: 10px;
+}
+
+.chat-input input {
+  flex: 1;
+  padding: 5px;
+}
+.video-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 10px;
+}
+
+.video {
+  width: 100%;
+  border-radius: 10px;
+}
